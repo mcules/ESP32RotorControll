@@ -81,27 +81,27 @@ uint32_t portalStartMs = 0;
 const int PIN_FORCE_PORTAL = 9; // BOOT button
 const int PIN_RPWM = 4;
 const int PIN_LPWM = 5;
-const int PIN_REN  = 2;
-const int PIN_LEN  = 3;
-const int PIN_POT  = 0; // ADC1_CH0
+const int PIN_REN = 2;
+const int PIN_LEN = 3;
+const int PIN_POT = 0; // ADC1_CH0
 
 #elif defined(BOARD_ESP32_C3_DEVKIT)
 // ESP32-C3 DevKitM-1 (Espressif)
 const int PIN_FORCE_PORTAL = 9;
 const int PIN_RPWM = 6;
 const int PIN_LPWM = 7;
-const int PIN_REN  = 4;
-const int PIN_LEN  = 5;
-const int PIN_POT  = 1;
+const int PIN_REN = 4;
+const int PIN_LEN = 5;
+const int PIN_POT = 1;
 
 #else
 // Classic ESP32 DevKit / WROOM
 const int PIN_FORCE_PORTAL = 0; // BOOT button
 const int PIN_RPWM = 25;
 const int PIN_LPWM = 26;
-const int PIN_REN  = 27;
-const int PIN_LEN  = 14;
-const int PIN_POT  = 34;
+const int PIN_REN = 27;
+const int PIN_LEN = 14;
+const int PIN_POT = 34;
 #endif
 
 // Position ADC
@@ -279,6 +279,39 @@ small{color:#444}
 </body></html>
 )HTML";
 
+const char HTML_STATUS[] PROGMEM = R"HTML(
+<!doctype html><html><head><meta charset="utf-8">
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Rotor Status</title>
+<style>
+body{font-family:sans-serif;margin:2rem;max-width:640px}
+.card{border:1px solid #ccc;border-radius:12px;padding:1rem;margin:1rem 0;box-shadow:0 2px 6px #0001}
+h2{margin-top:0}
+.value{font-size:2rem;font-weight:bold}
+</style>
+</head><body>
+<h2>ESP32 Rotor – Status</h2>
+<div class=card>
+Aktuelle Position:<div id=cur class=value>--</div>
+Soll-Position:<div id=tgt class=value>--</div>
+Drehrichtung:<div id=dir class=value>--</div>
+</div>
+<script>
+async function update(){
+  try {
+    let r=await fetch('/api/status');
+    let j=await r.json();
+    document.getElementById('cur').innerText=j.current.toFixed(1)+'°';
+    document.getElementById('tgt').innerText=isNaN(j.target)?'--':j.target.toFixed(1)+'°';
+    document.getElementById('dir').innerText=j.direction;
+  } catch(e){ console.log(e); }
+}
+setInterval(update,500);
+update();
+</script>
+</body></html>
+)HTML";
+
 String makeIndex(const String &scanList)
 {
   String page(HTML_INDEX);
@@ -291,6 +324,26 @@ void handleRoot()
   String scanHTML = "<li>No scans performed.</li>";
   web.setContentLength(CONTENT_LENGTH_UNKNOWN);
   web.send(200, "text/html", makeIndex(scanHTML));
+}
+
+void handleStatusJSON()
+{
+  String json = "{";
+  json += "\"current\":" + String(currentAz, 1);
+  if (isnan(targetAz))
+    json += ",\"target\":NaN";
+  else
+    json += ",\"target\":" + String(targetAz, 1);
+
+  String dirStr = "STOP";
+  if (motState == CW)
+    dirStr = "CW";
+  else if (motState == CCW)
+    dirStr = "CCW";
+
+  json += ",\"direction\":\"" + dirStr + "\"";
+  json += "}";
+  web.send(200, "application/json", json);
 }
 
 void handleScan()
@@ -838,34 +891,41 @@ void setup()
   server.begin();
   server.setNoDelay(true);
   Serial.printf("TCP-Server Port %u\n", TCP_PORT);
+
+  if (!portalActive)
+  {
+    web.on("/", HTTP_GET, []()
+           { web.send_P(200, "text/html", HTML_STATUS); });
+    web.on("/status", HTTP_GET, []()
+           { web.send_P(200, "text/html", HTML_STATUS); });
+    web.on("/api/status", HTTP_GET, handleStatusJSON);
+    web.begin();
+  }
 }
 
 void loop()
 {
-  // Accept incoming client
-  if (!client || !client.connected())
-  {
-    if (client)
-    {
+  if (!client || !client.connected()) {
+    if (client) {
       client.stop();
       motorStop();
     }
     WiFiClient inc = server.available();
-    if (inc)
-    {
+    if (inc) {
       client = inc;
       client.setNoDelay(true);
       rxBuf = "";
       client.print("YAESU GS-232 (ESP32+BTS7960) AZ only + PWM Brake\r");
     }
   }
-  // If in STA mode
-  if (portalActive)
-    servicePortal();
-  else
-  {
-    handleIO();
+
+  if (portalActive) {
+    servicePortal();        // Setup-Portal
+  } else {
+    web.handleClient();     // Status-Website
+    handleIO();             // Telnet-Protokoll
   }
+
   applyMotion();
   delay(10);
 }
