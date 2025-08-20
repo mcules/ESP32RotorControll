@@ -915,7 +915,7 @@ void loop()
       client = inc;
       client.setNoDelay(true);
       rxBuf = "";
-      client.print("YAESU GS-232 (ESP32+BTS7960) AZ only + PWM Brake\r");
+      client.print("YAESU GS-232 (ESP32+BTS7960) AZ only\r");
     }
   }
 
